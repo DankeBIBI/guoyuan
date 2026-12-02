@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <defs>
+    <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0" stop-color="#f0cbb1"/>
+      <stop offset="1" stop-color="#d5aa91"/>
+    </linearGradient>
+    <linearGradient id="shirt" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0" stop-color="#f5eee4"/>
+      <stop offset="1" stop-color="#dce8df"/>
+    </linearGradient>
+  </defs>
+  <rect width="160" height="160" fill="url(#bg)"/>
+  <circle cx="80" cy="71" r="44" fill="#513b34"/>
+  <path d="M37 69c0-31 18-51 45-51 29 0 47 21 42 57-10-10-17-24-19-34-12 15-37 25-68 28z" fill="#493631"/>
+  <path d="M59 84h42v22c0 12-9 21-21 21s-21-9-21-21z" fill="#e6b18f"/>
+  <path d="M24 160c4-27 21-43 47-49l9 15 10-15c28 5 44 22 48 49z" fill="url(#shirt)"/>
+  <path d="M58 67c4-3 9-4 14-2M88 65c5-2 10-1 14 2" fill="none" stroke="#382d2a" stroke-linecap="round" stroke-width="3"/>
+  <path d="M70 95c7 5 14 5 21 0" fill="none" stroke="#a75e58" stroke-linecap="round" stroke-width="3"/>
+</svg>
