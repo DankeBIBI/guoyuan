@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  ArrowLeft, ArrowUpRight, Camera, Check, ChevronDown, Image as ImageIcon,
+  ArrowLeft, ArrowUpRight, Check, Image as ImageIcon,
   LoaderCircle, LockKeyhole, LogOut, MoreHorizontal, Pencil, Plus, Send,
   ShieldCheck, Sparkles, Trash2, Upload, Video, X,
 } from "lucide-react";
@@ -14,18 +14,37 @@ type Post = {
   createdAt: string;
 };
 
+type CoverImage = {
+  id: string;
+  url: string;
+};
+
 const avatar = "/images/avatar.svg";
-const tokenKey = "shiguang-admin-token";
+const adminName = "农场主";
+const tokenKey = "guoyuan-admin-token";
 const timeAgo = (date: string) => {
-  const mins = Math.max(1, Math.floor((Date.now() - new Date(date).getTime()) / 60000));
-  if (mins < 60) return `${mins} 分钟前`;
-  if (mins < 1440) return `${Math.floor(mins / 60)} 小时前`;
-  return `${Math.floor(mins / 1440)} 天前`;
+  const then = new Date(date);
+  const mins = Math.max(0, Math.floor((Date.now() - then.getTime()) / 60000));
+  if (mins < 1) return "刚刚";
+  if (mins < 60) return `${mins}分钟前`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}小时前`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "昨天";
+  if (days < 7) return `${days}天前`;
+  const sameYear = then.getFullYear() === new Date().getFullYear();
+  return sameYear
+    ? `${then.getMonth() + 1}月${then.getDate()}日`
+    : `${then.getFullYear()}年${then.getMonth() + 1}月${then.getDate()}日`;
 };
 
 export default function App() {
-  const isAdminPath = window.location.pathname.startsWith("/admin");
-  return isAdminPath ? <AdminApp /> : <FeedApp />;
+  const path = window.location.pathname;
+  if (path.startsWith("/admin") && !path.startsWith("/adminPlus")) {
+    window.location.replace("/adminPlus");
+    return null;
+  }
+  return path.startsWith("/adminPlus") ? <AdminApp /> : <FeedApp />;
 }
 
 function FeedApp() {
@@ -34,6 +53,7 @@ function FeedApp() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [coverImages, setCoverImages] = useState<CoverImage[]>([]);
 
   const loadPosts = useCallback(async () => {
     try {
@@ -68,83 +88,107 @@ function FeedApp() {
 
   useEffect(() => { void loadPosts(); }, [loadPosts]);
 
+  useEffect(() => {
+    void (async () => {
+      try {
+        const response = await fetch("/api/cover-images");
+        if (!response.ok) return;
+        const body = await response.json() as { images?: CoverImage[] };
+        setCoverImages(body.images ?? []);
+      } catch {
+        /* 加载失败时保留默认封面 */
+      }
+    })();
+  }, []);
+
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <a className="brand" href="/" aria-label="拾光首页">
-          <span className="brand-mark"><Sparkles size={18} strokeWidth={2.2} /></span>
-          <span>拾光<span className="brand-dot">.</span></span>
-        </a>
-        <div className="topbar-right">
-          <span className="topbar-caption">把日子过成喜欢的样子</span>
-          <a className="avatar-link" href="/admin" title="管理后台"><img src={avatar} alt="用户头像" /></a>
-        </div>
-      </header>
+    <div className="moments-page">
+      <div className="moments-hero">
+        <CoverCarousel images={coverImages} />
+      </div>
 
-      <main className="feed-layout">
-        <aside className="welcome-panel">
-          <div className="welcome-eyebrow"><span className="live-dot" /> 记录正在发生的美好</div>
-          <h1>每一刻，<br />都值得被<span>收藏。</span></h1>
-          <p>分享今天的小确幸，也看看朋友眼里的世界。</p>
-          <div className="welcome-foot">
-            <div className="avatar-stack">
-              <img src={avatar} alt="" />
-              <span className="stack-avatar stack-peach">林</span>
-              <span className="stack-avatar stack-blue">周</span>
-              <span className="stack-count">+12</span>
+      <main className="moments-list" aria-label="朋友圈动态">
+        {loading && <div className="moments-state"><LoaderCircle className="spin" size={19} />正在加载朋友圈…</div>}
+        {!loading && error && <div className="moments-state moments-state-error">{error}<button type="button" onClick={() => void loadPosts()}>重试</button></div>}
+        {!loading && !error && posts.length === 0 && <div className="moments-state moments-state-empty"><span>🌱</span>这里还很安静，等第一条动态。</div>}
+        {posts.map((post) => (
+          <article className="moment-item" key={post.id}>
+            <img className="moment-avatar" src={avatar} alt="" />
+            <div className="moment-main">
+              <strong className="moment-name">{adminName}</strong>
+              <p className="moment-text">{post.content}</p>
+              {post.mediaUrl && post.mediaType === "image" && <img className="moment-media moment-image" src={post.mediaUrl} alt="分享的图片" loading="lazy" />}
+              {post.mediaUrl && post.mediaType === "video" && <video className="moment-media moment-video" src={post.mediaUrl} controls playsInline preload="metadata" />}
+              <div className="moment-footer">
+                <span className="moment-time">{timeAgo(post.createdAt)}</span>
+                <button className="moment-more" type="button" aria-label="更多操作"><MoreHorizontal size={17} /></button>
+              </div>
             </div>
-            <span>加入大家的日常</span>
-          </div>
-          <div className="welcome-flower">✳</div>
-        </aside>
-
-        <section className="feed-column" aria-label="动态信息流">
-          <div className="section-heading">
-            <div><span className="section-kicker">FRIENDS & MOMENTS</span><h2>朋友动态</h2></div>
-            <button className="sort-button" type="button">最新动态 <ChevronDown size={15} /></button>
-          </div>
-          <div className="story-row" aria-label="最近分享">
-            <div className="story-card story-own"><div className="story-avatar own-avatar"><img src={avatar} alt="" /><span className="story-plus"><Plus size={13} /></span></div><span>我的一天</span></div>
-            <div className="story-card"><div className="story-avatar ring-peach"><span className="story-emoji">🌻</span></div><span>小林同学</span></div>
-            <div className="story-card"><div className="story-avatar ring-green"><span className="story-emoji">🍃</span></div><span>阿周</span></div>
-            <div className="story-card"><div className="story-avatar ring-lilac"><span className="story-emoji">☕</span></div><span>一颗栗子</span></div>
-          </div>
-
-          <div className="compose-card">
-            <img className="compose-avatar" src={avatar} alt="" />
-            <a href="/admin" className="compose-prompt">今天有什么新鲜事？</a>
-            <a href="/admin" className="compose-action" aria-label="发布动态"><Plus size={20} /></a>
-          </div>
-
-          {loading && <div className="state-card"><LoaderCircle className="spin" size={22} />正在收集美好瞬间…</div>}
-          {!loading && error && <div className="state-card state-error">{error}<button onClick={() => void loadPosts()}>重试</button></div>}
-          {!loading && !error && posts.length === 0 && <div className="state-card empty-state"><span>🌱</span><strong>这里还很安静</strong><span>第一条动态，等你来分享。</span></div>}
-          <div className="post-list">
-            {posts.map((post, index) => (
-              <article className="post-card" key={post.id}>
-                <div className="post-head">
-                  <div className={`post-avatar post-avatar-${index % 3}`}><img src={avatar} alt="" /></div>
-                  <div className="post-author"><strong>拾光朋友</strong><span>{timeAgo(post.createdAt)} <span className="privacy-dot">·</span> <span className="privacy-label">公开</span></span></div>
-                  <button className="icon-button" aria-label="更多操作" type="button"><MoreHorizontal size={21} /></button>
-                </div>
-                <p className="post-copy">{post.content}</p>
-                {post.mediaUrl && post.mediaType === "image" && <img className="post-media" src={post.mediaUrl} alt="分享的照片" loading="lazy" />}
-                {post.mediaUrl && post.mediaType === "video" && <video className="post-media" src={post.mediaUrl} controls preload="metadata" />}
-                <div className="post-note"><span className="tiny-heart">✦</span> 分享于拾光 · 留住日常的点点滴滴</div>
-              </article>
-            ))}
-          </div>
-          {!loading && posts.length > 0 && nextCursor && <button className="load-more" onClick={() => void loadMore()} disabled={loadingMore}>{loadingMore && <LoaderCircle className="spin" size={15} />}{loadingMore ? "正在加载…" : "加载更多动态"}</button>}
-          {!loading && posts.length > 0 && !nextCursor && <div className="feed-end"><span /> 今天的分享就到这里 <span /></div>}
-        </section>
-
-        <aside className="right-rail">
-          <div className="quote-card"><span className="quote-mark">“</span><p>生活不是等待风暴过去，而是学会在雨中跳舞。</p><span className="quote-by">— Vivian Greene</span><div className="quote-sun">☼</div></div>
-          <div className="rail-note"><span className="rail-note-icon"><Camera size={17} /></span><div><strong>留住今天</strong><p>小小的记录，都是以后会想念的时光。</p></div></div>
-          <footer className="rail-footer">关于我们　·　隐私　·　帮助<br />© 2025 拾光日常</footer>
-        </aside>
+          </article>
+        ))}
+        {!loading && posts.length > 0 && nextCursor && (
+          <button className="moments-load-more" type="button" onClick={() => void loadMore()} disabled={loadingMore}>
+            {loadingMore ? <><LoaderCircle className="spin" size={14} /> 正在加载…</> : "查看更多"}
+          </button>
+        )}
+        {!loading && posts.length > 0 && !nextCursor && <div className="moments-end">已经到底啦</div>}
       </main>
-      <nav className="mobile-nav"><a className="nav-active" href="/"><Sparkles size={19} /><span>动态</span></a><a href="/admin"><Plus size={19} /><span>发布</span></a><a href="/admin"><ShieldCheck size={19} /><span>管理</span></a></nav>
+    </div>
+  );
+}
+
+function CoverCarousel({ images }: { images: CoverImage[] }) {
+  const [index, setIndex] = useState(0);
+  const touchStartX = useRef<number | null>(null);
+  const count = images.length;
+
+  useEffect(() => {
+    if (count < 2) return;
+    const timer = window.setInterval(() => setIndex((current) => (current + 1) % count), 5000);
+    return () => window.clearInterval(timer);
+  }, [count, index]);
+
+  useEffect(() => {
+    if (index >= count) setIndex(0);
+  }, [count, index]);
+
+  if (count === 0) return null;
+
+  return (
+    <div
+      className="moments-hero-media"
+      onTouchStart={(event) => { touchStartX.current = event.touches[0]?.clientX ?? null; }}
+      onTouchEnd={(event) => {
+        if (touchStartX.current === null || count < 2) return;
+        const delta = (event.changedTouches[0]?.clientX ?? touchStartX.current) - touchStartX.current;
+        if (Math.abs(delta) > 45) setIndex((current) => (current + (delta < 0 ? 1 : count - 1)) % count);
+        touchStartX.current = null;
+      }}
+    >
+      {images.map((image, position) => (
+        <img
+          key={image.id}
+          src={image.url}
+          alt=""
+          className={position === index ? "is-active" : ""}
+          loading={position === 0 ? "eager" : "lazy"}
+          draggable={false}
+        />
+      ))}
+      {count > 1 && (
+        <div className="moments-hero-dots">
+          {images.map((image, position) => (
+            <button
+              key={image.id}
+              type="button"
+              className={position === index ? "is-active" : ""}
+              aria-label={`切换到第 ${position + 1} 张封面`}
+              aria-current={position === index}
+              onClick={() => setIndex(position)}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -161,6 +205,9 @@ function AdminApp() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [coverImages, setCoverImages] = useState<CoverImage[]>([]);
+  const [coverMessage, setCoverMessage] = useState("");
+  const [coverError, setCoverError] = useState(false);
 
   const api = useCallback(async (url: string, init: RequestInit = {}) => {
     const response = await fetch(url, {
@@ -192,6 +239,19 @@ function AdminApp() {
   }
 
   useEffect(() => { void loadAdminPosts(); }, [loadAdminPosts]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const response = await fetch("/api/cover-images");
+        if (!response.ok) return;
+        const body = await response.json() as { images?: CoverImage[] };
+        setCoverImages(body.images ?? []);
+      } catch {
+        /* 轮播图加载失败时保持空列表 */
+      }
+    })();
+  }, [token]);
 
   async function login(event: FormEvent) {
     event.preventDefault();
@@ -249,6 +309,53 @@ function AdminApp() {
     }
   }
 
+  async function uploadCoverImage(file?: File) {
+    if (!file) return;
+    if (coverImages.length >= 5) {
+      setCoverMessage("轮播图最多上传 5 张。");
+      setCoverError(true);
+      return;
+    }
+    if (!file.type.startsWith("image/")) {
+      setCoverMessage("轮播图仅支持图片文件。");
+      setCoverError(true);
+      return;
+    }
+    setBusy(true);
+    setCoverMessage("");
+    try {
+      const data = new FormData();
+      data.append("file", file);
+      const media = await api("/api/admin/media", { method: "POST", body: data }) as { url: string };
+      const result = await api("/api/admin/cover-images", { method: "POST", body: JSON.stringify({ url: media.url }) }) as { image: CoverImage };
+      setCoverImages((current) => [...current, result.image]);
+      setCoverMessage("轮播图已上传。");
+      setCoverError(false);
+    } catch (e) {
+      setCoverMessage(e instanceof Error ? e.message : "轮播图上传失败");
+      setCoverError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeCoverImage(image: CoverImage) {
+    if (!window.confirm("确定移除这张轮播图吗？")) return;
+    setBusy(true);
+    setCoverMessage("");
+    try {
+      await api(`/api/admin/cover-images/${image.id}`, { method: "DELETE" });
+      setCoverImages((current) => current.filter((item) => item.id !== image.id));
+      setCoverMessage("轮播图已移除。");
+      setCoverError(false);
+    } catch (e) {
+      setCoverMessage(e instanceof Error ? e.message : "移除失败");
+      setCoverError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function savePost(event: FormEvent) {
     event.preventDefault();
     if (!content.trim()) return setMessage("先写下一段分享吧。");
@@ -283,10 +390,10 @@ function AdminApp() {
   if (!token) {
     return (
       <div className="admin-login-page">
-        <a className="back-home" href="/"><ArrowLeft size={17} /> 回到拾光</a>
+        <a className="back-home" href="/"><ArrowLeft size={17} /> 回到果园</a>
         <form className="login-card" onSubmit={(event) => void login(event)}>
           <div className="login-emblem"><LockKeyhole size={23} /></div>
-          <span className="section-kicker">SHIGUANG STUDIO</span>
+          <span className="section-kicker">GUOYUAN STUDIO</span>
           <h1>欢迎回来</h1>
           <p className="login-description">登录后管理你的每一份分享。</p>
           <label>管理员账号<input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="请输入账号" required /></label>
@@ -301,9 +408,9 @@ function AdminApp() {
 
   return (
     <div className="admin-page">
-      <header className="admin-topbar"><a className="brand" href="/"><span className="brand-mark"><Sparkles size={17} /></span><span>拾光<span className="brand-dot">.</span></span></a><div className="admin-top-actions"><span className="admin-mode"><span className="live-dot" /> 管理后台</span><button className="text-button" onClick={signOut}><LogOut size={16} /><span>退出</span></button></div></header>
+      <header className="admin-topbar"><a className="brand" href="/"><span className="brand-mark"><Sparkles size={17} /></span><span>果园<span className="brand-dot">.</span></span></a><div className="admin-top-actions"><span className="admin-mode"><span className="live-dot" /> 管理后台</span><button className="text-button" onClick={signOut}><LogOut size={16} /><span>退出</span></button></div></header>
       <main className="admin-content">
-        <div className="admin-title-row"><div><span className="section-kicker">YOUR LITTLE MOMENTS</span><h1>内容管理</h1><p>把想分享的瞬间，好好整理在这里。</p></div><a className="back-feed" href="/"><ArrowLeft size={16} /> 返回信息流</a></div>
+        <div className="admin-title-row"><div><span className="section-kicker">YOUR LITTLE MOMENTS</span><h1>文章管理</h1><p>把想分享的瞬间，好好整理在这里。</p></div><a className="back-feed" href="/"><ArrowLeft size={16} /> 返回信息流</a></div>
         <div className="admin-grid">
           <section className="editor-card">
             <div className="editor-heading"><div><span className="editor-icon"><Plus size={17} /></span><h2>{editingId ? "编辑分享" : "写一条新分享"}</h2></div>{editingId && <button className="text-button" onClick={resetForm}><X size={15} />取消编辑</button>}</div>
@@ -321,8 +428,24 @@ function AdminApp() {
           </section>
           <aside className="admin-tip"><span className="tip-icon"><Sparkles size={18} /></span><strong>分享小贴士</strong><p>一张照片、一段文字，都可以是很棒的分享。上传视频时建议控制时长，让朋友们更容易打开。</p><div className="tip-stats"><span><strong>{posts.length}</strong><small>全部内容</small></span><i /><span><strong>{posts.filter((p) => p.status === "published").length}</strong><small>已公开</small></span><i /><span><strong>{posts.filter((p) => p.status === "draft").length}</strong><small>草稿</small></span></div></aside>
         </div>
+        <section className="manage-section cover-section">
+          <div className="manage-heading">
+            <div><span className="section-kicker">TOP CAROUSEL</span><h2>顶部轮播图 <span>{coverImages.length} / 5</span></h2></div>
+            <label className={`upload-button${coverImages.length >= 5 ? " is-disabled" : ""}`}>
+              <ImageIcon size={16} /> 上传轮播图
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={coverImages.length >= 5 || busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void uploadCoverImage(file); }} />
+            </label>
+          </div>
+          {coverImages.length === 0 ? <div className="admin-empty"><ImageIcon size={23} /><strong>还没有轮播图</strong><span>上传 1–5 张图片，信息流顶部会按顺序自动轮播。</span></div> : (
+            <div className="cover-grid">
+              {coverImages.map((image, index) => <div className="cover-item" key={image.id}><img src={image.url} alt={`轮播图 ${index + 1}`} /><span className="cover-item-index">{index + 1}</span><button type="button" aria-label={`移除第 ${index + 1} 张轮播图`} onClick={() => void removeCoverImage(image)}><X size={14} /></button></div>)}
+            </div>
+          )}
+          {coverMessage && <div className={`form-message${coverError ? " is-error" : ""}`}>{coverMessage}</div>}
+          <p className="cover-hint">最多 5 张，按上传顺序自动轮播；未上传时显示默认封面。</p>
+        </section>
         <section className="manage-section">
-          <div className="manage-heading"><div><span className="section-kicker">YOUR ARCHIVE</span><h2>已发布的内容 <span>{posts.length}</span></h2></div><button className="refresh-button" onClick={() => void loadAdminPosts()}><LoaderCircle size={15} /> 刷新列表</button></div>
+          <div className="manage-heading"><div><span className="section-kicker">YOUR ARCHIVE</span><h2>已发布的文章 <span>{posts.length}</span></h2></div><button className="refresh-button" onClick={() => void loadAdminPosts()}><LoaderCircle size={15} /> 刷新列表</button></div>
           {posts.length === 0 ? <div className="admin-empty"><Upload size={23} /><strong>还没有分享内容</strong><span>发布后的内容会在这里出现。</span></div> : <div className="admin-post-list">
             {posts.map((post) => <article className="admin-post-row" key={post.id}><div className="admin-post-thumb">{post.mediaUrl ? post.mediaType === "video" ? <Video size={20} /> : <img src={post.mediaUrl} alt="" /> : <span>✦</span>}</div><div className="admin-post-info"><p>{post.content}</p><div className="admin-post-meta"><span className={`status-pill ${post.status}`}>{post.status === "published" ? "已公开" : "草稿"}</span><span>{timeAgo(post.createdAt)}</span>{post.mediaUrl && <span>{post.mediaType === "video" ? "视频" : "图片"}</span>}</div></div><div className="admin-row-actions"><button title="编辑" onClick={() => startEdit(post)}><Pencil size={16} /></button><button title="删除" className="delete-action" onClick={() => void removePost(post)}><Trash2 size={16} /></button></div></article>)}
           </div>}

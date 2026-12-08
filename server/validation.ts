@@ -12,3 +12,10 @@ export const postSchema = z.object({
 }).refine((value) => Boolean(value.mediaUrl) === Boolean(value.mediaType), {
   message: "媒体链接和类型必须同时提供或同时留空",
 });
+
+export const coverImageSchema = z.object({
+  url: z.string()
+    .max(500)
+    .refine((value) => value.startsWith("/uploads/") || value.startsWith("/images/"), "轮播图必须指向本地图片文件")
+    .refine((value) => /\.(jpe?g|png|webp|gif)$/i.test(value), "轮播图仅支持 JPG、PNG、WebP 和 GIF"),
+});

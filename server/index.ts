@@ -12,7 +12,7 @@ import rateLimit from "express-rate-limit";
 import { fileTypeFromFile } from "file-type";
 import { Pool } from "pg";
 import { z } from "zod";
-import { postSchema } from "./validation.js";
+import { coverImageSchema, postSchema } from "./validation.js";
 
 const app = express();
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, idleTimeoutMillis: 30_000 });
@@ -28,11 +28,22 @@ if (!adminUsername || !adminPassword || adminPassword.length < 12) {
 }
 
 const passwordHash = bcrypt.hashSync(adminPassword, 12);
+const sessionVersion = crypto.createHash("sha256").update(`${jwtSecret}:${adminPassword}`).digest("hex");
 fs.mkdirSync(uploadDir, { recursive: true });
 
 app.disable("x-powered-by");
-app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
+app.set("trust proxy", 1);
+app.use(helmet({ crossOriginResourcePolicy: { policy: "same-origin" } }));
 app.use(cors({ origin: process.env.CORS_ORIGIN || false }));
+app.use((_req, res, next) => {
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  next();
+});
+app.use("/api", rateLimit({ windowMs: 60_000, limit: 240, standardHeaders: "draft-7", legacyHeaders: false, message: { error: "请求过于频繁，请稍后再试" } }));
+app.use("/api", (_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+});
 app.use(express.json({ limit: "32kb" }));
 app.use("/uploads", express.static(uploadDir, { immutable: true, maxAge: "1y", dotfiles: "deny" }));
 
@@ -41,8 +52,8 @@ const authenticate = (req: AuthRequest, res: Response, next: NextFunction) => {
   const token = req.headers.authorization?.replace(/^Bearer /i, "");
   if (!token) return res.status(401).json({ error: "需要管理员登录" });
   try {
-    const payload = jwt.verify(token, jwtSecret!) as { role?: string };
-    if (payload.role !== "admin") throw new Error("Invalid role");
+    const payload = jwt.verify(token, jwtSecret!, { algorithms: ["HS256"], issuer: "guoyuan" }) as { role?: string; ver?: string };
+    if (payload.role !== "admin" || payload.ver !== sessionVersion) throw new Error("Invalid token");
     req.admin = true;
     next();
   } catch {
@@ -50,20 +61,24 @@ const authenticate = (req: AuthRequest, res: Response, next: NextFunction) => {
   }
 };
 
-const loginLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: "draft-7", legacyHeaders: false });
+const loginLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: "draft-7", legacyHeaders: false, message: { error: "登录尝试过于频繁，请稍后再试" } });
+const adminLimit = rateLimit({ windowMs: 60 * 1000, limit: 60, standardHeaders: "draft-7", legacyHeaders: false, message: { error: "管理操作过于频繁，请稍后再试" } });
+app.use("/api/admin", adminLimit);
 app.post("/api/admin/login", loginLimit, (req, res) => {
   const schema = z.object({ username: z.string().min(1).max(80), password: z.string().min(1).max(200) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "请输入账号和密码" });
-  const valid = parsed.data.username === adminUsername && bcrypt.compareSync(parsed.data.password, passwordHash);
+  const passwordMatches = bcrypt.compareSync(parsed.data.password, passwordHash);
+  const valid = parsed.data.username === adminUsername && passwordMatches;
   if (!valid) return res.status(401).json({ error: "账号或密码错误" });
-  const token = jwt.sign({ role: "admin" }, jwtSecret!, { expiresIn: "12h", issuer: "shiguang" });
+  const token = jwt.sign({ role: "admin", ver: sessionVersion }, jwtSecret!, { expiresIn: "8h", issuer: "guoyuan" });
   return res.json({ token });
 });
 
 app.get("/api/posts", async (req, res, next) => {
   try {
     const cursor = typeof req.query.cursor === "string" ? req.query.cursor : undefined;
+    if (cursor && cursor.length > 100) return res.status(400).json({ error: "分页参数无效" });
     const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 30);
     const result = await pool.query(
       `SELECT id, content, "mediaUrl", "mediaType", status, "createdAt", "updatedAt"
@@ -156,8 +171,9 @@ const upload = multer({
     else callback(new Error("仅支持 JPG、PNG、WebP、GIF、MP4 和 WebM 文件"));
   },
 });
+const uploadLimit = rateLimit({ windowMs: 10 * 60 * 1000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false, message: { error: "上传过于频繁，请稍后再试" } });
 
-app.post("/api/admin/media", authenticate, upload.single("file"), async (req, res, next) => {
+app.post("/api/admin/media", authenticate, uploadLimit, upload.single("file"), async (req, res, next) => {
   if (!req.file) return res.status(400).json({ error: "请选择图片或视频" });
   try {
     const detected = await fileTypeFromFile(req.file.path);
@@ -173,6 +189,46 @@ app.post("/api/admin/media", authenticate, upload.single("file"), async (req, re
     url: `/uploads/${encodeURIComponent(req.file.filename)}`,
     type: req.file.mimetype.startsWith("video/") ? "video" : "image",
   });
+});
+
+app.get("/api/cover-images", async (_req, res, next) => {
+  try {
+    const result = await pool.query('SELECT id, url FROM "CoverImage" ORDER BY "sortOrder" ASC, "createdAt" ASC');
+    return res.json({ images: result.rows });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/admin/cover-images", authenticate, uploadLimit, async (req, res, next) => {
+  try {
+    const parsed = coverImageSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "轮播图格式错误" });
+    const inserted = await pool.query(
+      `INSERT INTO "CoverImage" ("id", "url", "sortOrder")
+       SELECT $1::text, $2::text, COALESCE(MAX("sortOrder") + 1, 0)
+       FROM "CoverImage"
+       HAVING COUNT(*) < 5
+       RETURNING id, url`,
+      [crypto.randomUUID(), parsed.data.url],
+    );
+    if (!inserted.rowCount) return res.status(400).json({ error: "轮播图最多上传 5 张" });
+    return res.status(201).json({ image: inserted.rows[0] });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.delete("/api/admin/cover-images/:id", authenticate, async (req, res, next) => {
+  try {
+    const id = req.params.id;
+    if (typeof id !== "string") return res.status(400).json({ error: "轮播图编号格式错误" });
+    const deleted = await pool.query('DELETE FROM "CoverImage" WHERE id = $1', [id]);
+    if (!deleted.rowCount) return res.status(404).json({ error: "轮播图不存在" });
+    return res.status(204).end();
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.get("/api/health", async (_req, res, next) => {
@@ -205,5 +261,8 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   return res.status(500).json({ error: "服务器暂时不可用" });
 });
 
-const server = app.listen(port, "0.0.0.0", () => console.log(`拾光 API ready on :${port}`));
+const server = app.listen(port, "0.0.0.0", () => console.log(`果园 API ready on :${port}`));
+server.headersTimeout = 20_000;
+server.keepAliveTimeout = 5_000;
+server.maxHeadersCount = 100;
 process.on("SIGTERM", () => server.close(() => void pool.end()));
